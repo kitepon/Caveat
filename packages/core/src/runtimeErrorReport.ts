@@ -1,12 +1,15 @@
 import { spawnSync } from 'node:child_process';
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from 'node:crypto';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { loadConfig } from './config.js';
 import { acknowledgeRuntimeErrors, runtimeErrorsConfigPath, runtimeErrorsInternal, type RuntimeErrorOptions } from './runtimeErrors.js';
 
-// Caveat never knows where reports go: the destination and the signing secret
-// live in a host-issued credential file that the user names in ~/.caveatrc.json.
+// Caveat never knows where reports go: the destination and how to sign live in a
+// host-issued credential file that the user names in ~/.caveatrc.json. The file
+// holds either a shared secret (HMAC) or, for ES256, a signer command that asks
+// an outside key holder to sign: Caveat never sees that private key.
 // Nothing is sent unless `runtimeErrors` is true AND that path is configured.
 export const RUNTIME_ERROR_REPORT_SCHEMA_VERSION = '1.0';
 const REPORT_STATE_SCHEMA = 'caveat.runtime_error_report_state.v1';
@@ -16,6 +19,7 @@ const PRODUCT_ID = 'caveat';
 const MAX_CREDENTIAL_BYTES = 4096;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 5_000;
+const SIGNER_TIMEOUT_MS = 30_000;
 const WINDOWS_ACL_TIMEOUT_MS = 30_000;
 const MINUTE_MS = 60_000;
 // The receiver accepts one report per minute per host; the contract asks for
@@ -42,6 +46,8 @@ const OUTCOME_RETRY_MS = {
   invalid_report: RETRY_AFTER_OPERATOR_MS,
   report_too_large: RETRY_AFTER_OPERATOR_MS,
   unexpected_status: RETRY_AFTER_OPERATOR_MS,
+  signer_refused: RETRY_AFTER_OPERATOR_MS,
+  signer_failed: RETRY_AFTER_TRANSIENT_MS,
   credential_unavailable: RETRY_AFTER_OPERATOR_MS,
   credential_unsafe: RETRY_AFTER_OPERATOR_MS,
   credential_invalid: RETRY_AFTER_OPERATOR_MS,
@@ -50,7 +56,8 @@ const OUTCOME_RETRY_MS = {
 } as const;
 export type RuntimeErrorReportOutcome = keyof typeof OUTCOME_RETRY_MS;
 type ReportState = { schema: typeof REPORT_STATE_SCHEMA; last_attempt_at: string | null; last_outcome: RuntimeErrorReportOutcome | null; last_accepted_at: string | null; next_attempt_at: string | null };
-type ReportCredential = { url: string; keyId: string; secret: string };
+type Signer = { argv: string[]; cwd: string | null };
+type ReportCredential = { alg: 'HMAC'; url: string; keyId: string; secret: string } | { alg: 'ES256'; url: string; keyId: string; signer: Signer; responseKey: string };
 type ReportRow = { fingerprint: string; error_code: string; component: string; message_template: string; severity: string; status: 'open'; occurrence_count: number; first_seen: string; last_seen: string; product_version: string; state_schema_version: string };
 type ReportResolution = { fingerprint: string; resolved_at: string; reason_code: string };
 export type RuntimeErrorReportOptions = RuntimeErrorOptions & {
@@ -59,6 +66,7 @@ export type RuntimeErrorReportOptions = RuntimeErrorOptions & {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   credentialAclRunner?: (path: string) => void;
+  signerTimeoutMs?: number;
 };
 export type RuntimeErrorReportResult = {
   schema: typeof REPORT_RESULT_SCHEMA;
@@ -118,12 +126,67 @@ function loadCredential(path: string, isWin: boolean, options: RuntimeErrorRepor
   }
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw new ReportFailure('credential_invalid'); }
-  if (!plain(value) || typeof value.url !== 'string' || typeof value.key_id !== 'string' || typeof value.secret !== 'string') throw new ReportFailure('credential_invalid');
+  if (!plain(value) || typeof value.url !== 'string' || typeof value.key_id !== 'string') throw new ReportFailure('credential_invalid');
+  const es256 = value.alg === 'ES256';
+  // A file is HMAC (secret, no alg) or ES256 (signer + response key, no secret); never both.
+  if (value.alg !== undefined && !es256) throw new ReportFailure('credential_invalid');
+  if (es256 ? value.secret !== undefined : typeof value.secret !== 'string') throw new ReportFailure('credential_invalid');
   let url: URL;
   try { url = new URL(value.url); } catch { throw new ReportFailure('credential_invalid'); }
   // key_id travels inside a comma-separated header, and the secret is used as raw UTF-8 key bytes.
-  if (!['http:', 'https:'].includes(url.protocol) || url.username !== '' || url.password !== '' || !/^[A-Za-z0-9._:-]{1,128}$/.test(value.key_id) || value.secret.length < 16 || value.secret.length > 1024) throw new ReportFailure('credential_invalid');
-  return { url: url.toString(), keyId: value.key_id, secret: value.secret };
+  if (!['http:', 'https:'].includes(url.protocol) || url.username !== '' || url.password !== '' || !/^[A-Za-z0-9._:-]{1,128}$/.test(value.key_id)) throw new ReportFailure('credential_invalid');
+  if (!es256) {
+    const secret = value.secret as string;
+    if (secret.length < 16 || secret.length > 1024) throw new ReportFailure('credential_invalid');
+    return { alg: 'HMAC', url: url.toString(), keyId: value.key_id, secret };
+  }
+  const signer = value.signer;
+  if (!plain(signer) || !Array.isArray(signer.argv) || signer.argv.length < 1 || signer.argv.length > 32 || !signer.argv.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 1024)) throw new ReportFailure('credential_invalid');
+  if (signer.cwd !== undefined && (typeof signer.cwd !== 'string' || !isAbsolute(signer.cwd))) throw new ReportFailure('credential_invalid');
+  try {
+    if (typeof value.response_public_key !== 'string' || createPublicKey(value.response_public_key).asymmetricKeyType !== 'ec') throw new ReportFailure('credential_invalid');
+  } catch { throw new ReportFailure('credential_invalid'); }
+  return { alg: 'ES256', url: url.toString(), keyId: value.key_id, signer: { argv: signer.argv as string[], cwd: (signer.cwd as string | undefined) ?? null }, responseKey: value.response_public_key as string };
+}
+
+/**
+ * ES256: the signer command receives "<ts>\n<sha256 hex of body>" on stdin and
+ * prints base64 of the raw r||s signature (64 bytes). Exit 1 = refused, any other
+ * failure = unavailable. No shell is involved, and stdin is a file, not a pipe:
+ * Windows ssh hangs on a pipe.
+ */
+function runSigner(signer: Signer, message: string, options: RuntimeErrorReportOptions): string {
+  const dir = mkdtempSync(join(tmpdir(), 'caveat-sign-'));
+  let fd: number | null = null;
+  try {
+    const file = join(dir, 'message');
+    writeFileSync(file, message, { mode: 0o600, flag: 'wx' });
+    fd = openSync(file, constants.O_RDONLY);
+    const run = spawnSync(signer.argv[0]!, signer.argv.slice(1), { cwd: signer.cwd ?? undefined, stdio: [fd, 'pipe', 'ignore'], encoding: 'utf8', timeout: options.signerTimeoutMs ?? SIGNER_TIMEOUT_MS, windowsHide: true, maxBuffer: 4096 });
+    if (run.error === undefined && run.status === 1) throw new ReportFailure('signer_refused');
+    if (run.error !== undefined || run.status !== 0) throw new ReportFailure('signer_failed');
+    const text = run.stdout.trim();
+    const raw = Buffer.from(text, 'base64');
+    if (raw.length !== 64 || raw.toString('base64') !== text) throw new ReportFailure('signer_failed');
+    return text;
+  } finally {
+    if (fd !== null) closeSync(fd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function authorizationHeader(credential: ReportCredential, ts: string, body: Uint8Array, options: RuntimeErrorReportOptions): string {
+  if (credential.alg === 'HMAC') return `BugHub-HMAC-SHA256 key_id=${credential.keyId}, ts=${ts}, sig=${signRuntimeErrorReport(credential.secret, ts, body)}`;
+  const sig = runSigner(credential.signer, `${ts}\n${createHash('sha256').update(body).digest('hex')}`, options);
+  return `BugHub-ES256 key_id=${credential.keyId}, ts=${ts}, sig=${sig}`;
+}
+
+function receiptVerified(credential: ReportCredential, value: Record<string, unknown>, reportId: string, receivedAt: string): boolean {
+  if (credential.alg === 'HMAC') return sameHex(signRuntimeErrorReportReceipt(credential.secret, reportId, receivedAt), value.sig);
+  if (value.sig_alg !== 'ES256' || typeof value.sig !== 'string') return false;
+  const raw = Buffer.from(value.sig, 'base64');
+  if (raw.length !== 64 || raw.toString('base64') !== value.sig) return false;
+  try { return verify('sha256', Buffer.from(`${reportId}\n${receivedAt}`, 'utf8'), { key: createPublicKey(credential.responseKey), dsaEncoding: 'ieee-p1363' }, raw); } catch { return false; }
 }
 
 export function signRuntimeErrorReport(secret: string, ts: string, body: Uint8Array): string {
@@ -185,14 +248,14 @@ function claimPending(storePath: string, isWin: boolean, at: string, options: Ru
 function errorCodeOf(text: string): string | null {
   try { const value: unknown = JSON.parse(text); if (!plain(value)) return null; return typeof value.error === 'string' ? value.error : typeof value.code === 'string' ? value.code : null; } catch { return null; }
 }
-async function post(credential: ReportCredential, reportId: string, ts: string, body: Buffer, options: RuntimeErrorReportOptions): Promise<RuntimeErrorReportOutcome> {
+async function post(credential: ReportCredential, reportId: string, authorization: string, body: Buffer, options: RuntimeErrorReportOptions): Promise<RuntimeErrorReportOutcome> {
   let status: number; let text: string;
   try {
     const response = await (options.fetchImpl ?? fetch)(credential.url, {
       method: 'POST',
       // A redirect would re-send the signed report to a host the credential never named.
       redirect: 'error',
-      headers: { 'content-type': 'application/json', authorization: `BugHub-HMAC-SHA256 key_id=${credential.keyId}, ts=${ts}, sig=${signRuntimeErrorReport(credential.secret, ts, body)}` },
+      headers: { 'content-type': 'application/json', authorization },
       // Exactly the bytes that were hashed for the signature.
       body: new Uint8Array(body),
       signal: AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS),
@@ -205,11 +268,11 @@ async function post(credential: ReportCredential, reportId: string, ts: string, 
   }
   if (status === 200) {
     // The destination is plain HTTP on a private address, so a 200 from some
-    // other machine must not count: only a receipt signed with our secret does.
+    // other machine must not count: only a receipt signed by the collector does.
     let value: unknown;
     try { value = JSON.parse(text); } catch { return 'response_unverified'; }
     if (!plain(value) || value.accepted !== true || value.report_id !== reportId || typeof value.received_at !== 'string') return 'response_unverified';
-    return sameHex(signRuntimeErrorReportReceipt(credential.secret, reportId, value.received_at), value.sig) ? 'accepted' : 'response_unverified';
+    return receiptVerified(credential, value, reportId, value.received_at) ? 'accepted' : 'response_unverified';
   }
   if (status === 401) return errorCodeOf(text) === 'timestamp_skew' ? 'timestamp_skew' : 'unauthorized';
   if (status === 403) return 'forbidden';
@@ -252,7 +315,10 @@ async function sendPending(credentialPath: string, options: RuntimeErrorReportOp
   // observed_at and ts come from one instant: the receiver rejects a report whose two clocks disagree.
   const ts = String(Math.floor(Date.parse(at) / 1000));
   const body = Buffer.from(JSON.stringify({ schema_version: RUNTIME_ERROR_REPORT_SCHEMA_VERSION, report_id: reportId, product_id: PRODUCT_ID, installed_version: version, observed_at: at, runtime_errors: claim.rows, resolutions: claim.resolutions }), 'utf8');
-  const outcome = await post(credential, reportId, ts, body, options);
+  let authorization: string;
+  try { authorization = authorizationHeader(credential, ts, body, options); }
+  catch (error) { return finish(error instanceof ReportFailure ? error.outcome : 'signer_failed'); }
+  const outcome = await post(credential, reportId, authorization, body, options);
   if (outcome !== 'accepted') return finish(outcome);
   const acknowledged = acknowledgeRuntimeErrors(claim.cursor, options).cursor.acknowledged_through;
   return finish('accepted', acknowledged);

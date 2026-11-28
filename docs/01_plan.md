@@ -20,6 +20,8 @@ SQLite search requires a working FTS5 virtual table with the trigram tokenizer, 
   `runtimeErrors: true`でlocal runtime error収集を明示的に有効化できる（既定false）。
   `runtimeErrorReportCredentialFile`へcredentialの絶対パスを書いた時だけ、未受領の記録を
   そのcredentialが指すcollectorへ署名付きで送る（既定null。パッケージに宛先は無い）。
+  署名はcredentialの`secret`によるHMAC、またはhostに秘密を置かないES256（credentialの`signer`が
+  外の鍵の持ち主へ署名を頼み、応答は`response_public_key`で検証する）。
 - 任意の非secret設定`githubUser`はprivate同期のGitHub accountを名指しする。Gitとfactory診断の子だけにhelperを渡し、共有active/global Gitを変えない。ghは安定入口から`auth token --user --no-refresh`を呼び、環境token4種/他helper/askpassへfallbackしない。user不在・非対応CLI・期限切れはCAVEAT_GITHUB_*型付き拒否。設定無しは従来どおり。
 - `CAVEAT_HOME`でCaveatのdata rootを明示変更できる。
 - entryの主キーはsourceとidの組。sourceは`own`または`community/<handle>`。
@@ -937,3 +939,14 @@ CLI 0.21.21 ships two contract changes recorded above: the Git child boundary ac
 | --- | --- | --- |
 | Caveat package release | Accepted main source → archive → npm, as 0.21.20 | Registry bytes match the accepted archive. |
 | Deployment → BellTeam E1 | Molly places the fixed package and re-points `current` | BellTeam's generic applier merges the declared Codex `env_vars` at each seat's next configure; no BellTeam body change. |
+
+### ES256 report signing (0.21.22)
+
+Runtime error reports can be signed without a secret on the host. This is the function and data-flow contract; the wire format is in the README.
+
+| Function / owner | Input → output / next consumer | State and failure handling |
+| --- | --- | --- |
+| `loadCredential` (Caveat core) | Owner-only credential file → `HMAC {secret}` or `ES256 {signer, response_public_key}` | `alg` + `secret` together, unknown `alg`, empty or relative-`cwd` signer, non-EC response key → `credential_invalid`. No `alg` = HMAC, unchanged. |
+| `authorizationHeader` → `runSigner` (Caveat core) | `ts\nSHA-256(body)` in a 0600 temp file → signer stdin (a file, never a pipe) → base64 r‖s (64 bytes) | exit 1 → `signer_refused` (6 h); other failure, timeout (30 s), bad length → `signer_failed` (10 min). Temp file removed in every case. The key holder (auth module) keeps the private key; Caveat never sees it. |
+| `post` / `receiptVerified` (Caveat core) | Signed request → 200 + `accepted`, same `report_id`, `sig_alg: ES256`, `sig` over `report_id\nreceived_at` verified with `response_public_key` | Anything else → `response_unverified`; the cursor advances only after a verified receipt, as with HMAC. |
+| Signer command (host owner, outside Caveat) | main-server: `auth sign <item>` from a granted folder; other hosts: `ssh -T -F none -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=none -o UserKnownHostsFile=<pinned> -i <key> user@main-server` with a forced command | `-F none` and `IdentityAgent=none` are required: a user ssh config or agent offers an unrestricted key and the forced command is skipped. |
