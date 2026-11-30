@@ -19,7 +19,22 @@ it('preserves native rejection and retries the next store in a new interpreter',
 it('rejects a wrong response sequence and restarts before another check',()=>{const f=fixture(),s=createWindowsAclSession(f.options);try{expect(()=>s.run('mismatch',false,false)).toThrow(/invalid response/);expect(()=>s.run('next-store',false,false)).not.toThrow();s.close();expect(f.rows().filter(r=>r.kind==='start')).toHaveLength(2);}finally{s.close();f.close();}});
 it('returns worker import failure to the synchronous waiter instead of hanging',()=>{const f=fixture();const bad=join(f.root,'bad.mjs');writeFileSync(bad,'throw Object.assign(Error("controlled"),{code:"FIXTURE"});');const s=createWindowsAclSession({...f.options,workerUrl:pathToFileURL(bad)});try{expect(()=>s.run('x',false,false)).toThrow(/worker unavailable FIXTURE/);expect(()=>s.run('next-store',false,false)).toThrow(/worker unavailable/);expect(()=>s.close()).not.toThrow();}finally{s.close();f.close();}});
 it('preserves a spawn failure without waiting for the hang guard',()=>{const f=fixture(),s=createWindowsAclSession({...f.options,workerOptions:{command:join(f.root,'no-such-executable')}});try{expect(()=>s.run('x',false,false)).toThrow(/spawn ENOENT/);expect(()=>s.close()).not.toThrow();}finally{s.close();f.close();}});
-it('cancels a timed-out owned helper and leaves the next request usable',()=>{const f=fixture(),s=createWindowsAclSession({...f.options,timeoutMs:1000});try{s.run('ready',false,false);expect(()=>s.run('hang',false,false)).toThrow(/ETIMEDOUT/);expect(()=>s.run('next-store',false,false)).not.toThrow();s.close();expect(f.rows().filter(r=>r.kind==='start')).toHaveLength(2);}finally{s.close();f.close();}});
+it('cancels a timed-out owned helper and leaves the next request usable', () => {
+  const f = fixture();
+  const session = createWindowsAclSession(f.options);
+  try {
+    session.run('ready', false, false);
+    expect(() => session.run('hang', false, false)).toThrow(/ETIMEDOUT/);
+    session.run('next-store', false, false);
+    session.close();
+    const rows = f.rows();
+    expect(rows.filter(row => row.kind === 'start')).toHaveLength(2);
+    expect(rows.filter(row => row.kind === 'operation').map(row => row.path)).toEqual(['ready', 'hang', 'next-store']);
+  } finally {
+    session.close();
+    f.close();
+  }
+}, 20_000);
 it('reports an interpreter that refuses EOF instead of claiming clean shutdown',()=>{const f=fixture('hang-on-close'),s=createWindowsAclSession(f.options);try{s.run('x',false,false);expect(()=>s.close()).toThrow(/powershell exit=/);}finally{s.close();f.close();}});
 
 it('does not permit disabling or extending the production ACL guard',()=>{for(const timeoutMs of [0,Infinity,30001,NaN])expect(()=>createWindowsAclSession({timeoutMs})).toThrow(/invalid ACL timeout/);});

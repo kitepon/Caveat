@@ -389,7 +389,9 @@ describe('runtime error report ES256 (external signer)', () => {
     const { env } = es256Host(url, mode);
     recordRuntimeError('CAVEAT.SYNC_FAILED', at('2026-10-03T07:00:00.000Z', env));
     const before = readdirSync(tmpdir()).filter((n) => n.startsWith('caveat-sign-')).length;
-    expect(await sendRuntimeErrorReport(at('2026-10-03T08:00:00.000Z', env, { signerTimeoutMs: 500 }))).toMatchObject({ status: 'failed', outcome });
+    const options = at('2026-10-03T08:00:00.000Z', env);
+    if (mode === 'hang') options.signerTimeoutMs = 500;
+    expect(await sendRuntimeErrorReport(options)).toMatchObject({ status: 'failed', outcome });
     expect(requests).toHaveLength(0);
     expect(pending(env)).toBe(1);
     expect(readdirSync(tmpdir()).filter((n) => n.startsWith('caveat-sign-')).length).toBe(before);
