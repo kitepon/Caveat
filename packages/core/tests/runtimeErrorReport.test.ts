@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createHash, createHmac } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash, createHmac, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify, type KeyObject } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -304,5 +304,115 @@ describe('runtime error report', () => {
     expect(runtimeErrorReportStatus(at('2026-10-03T08:00:00.000Z', env))).toMatchObject({ reporting: 'not_configured', status: 'not_applicable' });
     writeFileSync(runtimeErrorsConfigPath(env), JSON.stringify({}));
     expect(runtimeErrorReportStatus(at('2026-10-03T08:00:00.000Z', env))).toMatchObject({ reporting: 'disabled', status: 'not_applicable' });
+  });
+});
+
+describe('runtime error report ES256 (external signer)', () => {
+  const pem = (key: KeyObject, type: 'public' | 'private') => key.export(type === 'public' ? { type: 'spki', format: 'pem' } : { type: 'pkcs8', format: 'pem' }) as string;
+  const productKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const responseKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const otherKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const sign = (key: KeyObject, text: string) => cryptoSign('sha256', Buffer.from(text, 'utf8'), { key, dsaEncoding: 'ieee-p1363' }).toString('base64');
+  const SIGNER = [
+    "import { readFileSync, writeFileSync } from 'node:fs';",
+    "import { createPrivateKey, sign } from 'node:crypto';",
+    "const [mode, keyFile] = process.argv.slice(2);",
+    "if (mode === 'refuse') process.exit(1);",
+    "if (mode === 'fail') process.exit(2);",
+    "if (mode === 'hang') setInterval(() => {}, 1000);",
+    "else {",
+    "  const message = readFileSync(0);",
+    "  writeFileSync(keyFile + '.cwd', process.cwd());",
+    "  const signature = sign('sha256', message, { key: createPrivateKey(readFileSync(keyFile)), dsaEncoding: 'ieee-p1363' });",
+    "  process.stdout.write((mode === 'short' ? signature.subarray(0, 10) : signature).toString('base64'));",
+    "}",
+  ].join('\n');
+
+  function es256Host(url: string, mode = 'ok', extra: Record<string, unknown> = {}) {
+    const h = host(url, null);
+    const dir = join(h.root, 'signer'); mkdirSync(dir, { recursive: true });
+    const keyFile = join(dir, 'product.pem'); writeFileSync(keyFile, pem(productKey.privateKey, 'private'), { mode: 0o600 });
+    const script = join(dir, 'sign.mjs'); writeFileSync(script, SIGNER);
+    const credential = { url, key_id: 'caveat.es256-test', alg: 'ES256', signer: { argv: [process.execPath, script, mode, keyFile], cwd: dir }, response_public_key: pem(responseKey.publicKey, 'public'), ...extra };
+    writeFileSync(h.credentialFile, JSON.stringify(credential), { mode: 0o600 });
+    return { ...h, dir, keyFile };
+  }
+  const receipt = (key: KeyObject, alg: string | null = 'ES256'): Reply => (request, response) => {
+    const reportId = (JSON.parse(request.body.toString('utf8')) as { report_id: string }).report_id; const receivedAt = '2026-10-03T08:00:01.000Z';
+    json(response, 200, { accepted: true, report_id: reportId, duplicate: false, received_at: receivedAt, sig: sign(key, `${reportId}\n${receivedAt}`), ...(alg === null ? {} : { sig_alg: alg }) });
+  };
+
+  it('署名は外の署名者に任せ、署名付きの受領でだけcursorを進める', async () => {
+    const { url, requests } = await receiver(receipt(responseKey.privateKey));
+    const { env, dir, keyFile } = es256Host(url);
+    recordRuntimeError('CAVEAT.SYNC_FAILED', at('2026-10-03T07:00:00.000Z', env));
+    expect(await sendRuntimeErrorReport(at('2026-10-03T08:00:00.000Z', env))).toMatchObject({ status: 'sent', outcome: 'accepted', acknowledged_through: 1 });
+    const { headers, body } = requests[0]!;
+    const ts = String(Date.parse('2026-10-03T08:00:00.000Z') / 1000);
+    const m = /^BugHub-ES256 key_id=caveat\.es256-test, ts=(\d+), sig=([A-Za-z0-9+/]{86}==)$/.exec(String(headers.authorization));
+    expect(m?.[1]).toBe(ts);
+    expect(cryptoVerify('sha256', Buffer.from(`${ts}\n${createHash('sha256').update(body).digest('hex')}`), { key: productKey.publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(m![2]!, 'base64'))).toBe(true);
+    // 署名者は credential の cwd で動き、端末には秘密が無い。
+    expect(realpathSync(readFileSync(keyFile + '.cwd', 'utf8'))).toBe(realpathSync(dir));
+    expect(readFileSync(join(dirname(runtimeErrorsStatePath(env)), 'runtime-error-report.json'), 'utf8')).not.toContain('PRIVATE');
+    expect(pending(env)).toBe(0);
+  });
+
+  it.each([
+    ['sig_alg が無い', null],
+    ['sig_alg が違う', 'HS256'],
+  ])('受領の%s時は未受領のまま残す', async (_name, alg) => {
+    const { url } = await receiver(receipt(responseKey.privateKey, alg));
+    const { env } = es256Host(url);
+    recordRuntimeError('CAVEAT.SYNC_FAILED', at('2026-10-03T07:00:00.000Z', env));
+    expect(await sendRuntimeErrorReport(at('2026-10-03T08:00:00.000Z', env))).toMatchObject({ status: 'failed', outcome: 'response_unverified' });
+    expect(pending(env)).toBe(1);
+  });
+
+  it('別の鍵で署名した受領と、HMACの受領は受け付けない', async () => {
+    for (const reply of [receipt(otherKey.privateKey), accept]) {
+      const { url } = await receiver(reply);
+      const { env } = es256Host(url);
+      recordRuntimeError('CAVEAT.SYNC_FAILED', at('2026-10-03T07:00:00.000Z', env));
+      expect(await sendRuntimeErrorReport(at('2026-10-03T08:00:00.000Z', env))).toMatchObject({ status: 'failed', outcome: 'response_unverified' });
+      expect(pending(env)).toBe(1);
+    }
+  });
+
+  it.each([
+    ['拒否(exit 1)', 'refuse', 'signer_refused', '2026-10-03T14:00:00.000Z'],
+    ['失敗(exit 2)', 'fail', 'signer_failed', '2026-10-03T08:10:00.000Z'],
+    ['短い出力', 'short', 'signer_failed', '2026-10-03T08:10:00.000Z'],
+    ['応答なし', 'hang', 'signer_failed', '2026-10-03T08:10:00.000Z'],
+  ])('署名者の%sでは送信せず、記録を残して待ち時間を置く', async (_name, mode, outcome, next) => {
+    const { url, requests } = await receiver(receipt(responseKey.privateKey));
+    const { env } = es256Host(url, mode);
+    recordRuntimeError('CAVEAT.SYNC_FAILED', at('2026-10-03T07:00:00.000Z', env));
+    const before = readdirSync(tmpdir()).filter((n) => n.startsWith('caveat-sign-')).length;
+    const options = at('2026-10-03T08:00:00.000Z', env);
+    if (mode === 'hang') options.signerTimeoutMs = 500;
+    expect(await sendRuntimeErrorReport(options)).toMatchObject({ status: 'failed', outcome });
+    expect(requests).toHaveLength(0);
+    expect(pending(env)).toBe(1);
+    expect(readdirSync(tmpdir()).filter((n) => n.startsWith('caveat-sign-')).length).toBe(before);
+    expect(JSON.parse(readFileSync(join(dirname(runtimeErrorsStatePath(env)), 'runtime-error-report.json'), 'utf8'))).toMatchObject({ last_outcome: outcome, next_attempt_at: next });
+  });
+
+  it.each([
+    ['秘密と併記', { secret: SECRET }],
+    ['未知のalg', { alg: 'RS256' }],
+    ['署名者が無い', { signer: undefined }],
+    ['argvが空', { signer: { argv: [] } }],
+    ['argvに空文字', { signer: { argv: [''] } }],
+    ['cwdが相対', { signer: { argv: ['x'], cwd: 'relative' } }],
+    ['応答鍵が無い', { response_public_key: undefined }],
+    ['応答鍵がPEMでない', { response_public_key: 'not a key' }],
+    ['応答鍵がEC以外', { response_public_key: generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }) }],
+  ])('ES256の認証情報が不正(%s)なら送らない', async (_name, extra) => {
+    const { url, requests } = await receiver(receipt(responseKey.privateKey));
+    const { env } = es256Host(url, 'ok', extra);
+    recordRuntimeError('CAVEAT.SYNC_FAILED', at('2026-10-03T07:00:00.000Z', env));
+    expect(await sendRuntimeErrorReport(at('2026-10-03T08:00:00.000Z', env))).toMatchObject({ status: 'failed', outcome: 'credential_invalid' });
+    expect(requests).toHaveLength(0);
   });
 });

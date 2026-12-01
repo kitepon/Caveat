@@ -159,8 +159,9 @@ See the [reporting contract](https://github.com/kitepon/Caveat/blob/main/docs/01
 Nothing is sent anywhere by default and the package contains no destination.
 To report to a collector you operate, also set
 `"runtimeErrorReportCredentialFile"` to the absolute path of the credential
-file it issued (`url`, `key_id`, `secret`; readable only by you). Reports are
-HMAC-signed, carry only the fixed error records, and are acknowledged locally
+file it issued (`url`, `key_id`, and a `secret`, or for ES256 a signer command and the
+collector's response public key; readable only by you). Reports are
+HMAC- or ES256-signed, carry only the fixed error records, and are acknowledged locally
 only after a signed receipt. Use `caveat runtime-errors report --json` to send
 now and `caveat runtime-errors report-status --json` to see the last outcome.
 See the repository README for the wire format and retry intervals.

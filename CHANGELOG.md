@@ -4,6 +4,11 @@ All notable changes are documented here. Format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.21.22] — 2026-11-28
+
+### Added
+- Runtime error reports can be signed with `BugHub-ES256` without a shared secret on the host: a credential file with `"alg": "ES256"` names a signer command (run without a shell, optional `cwd`, a file as standard input) and the collector's response public key. The receipt is accepted only when its ES256 signature verifies. New outcomes `signer_refused` (6 h) and `signer_failed` (10 min). HMAC credential files keep working unchanged.
+
 ## [0.21.21] — 2026-11-15
 
 ### Fixed

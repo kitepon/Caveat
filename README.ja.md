@@ -72,7 +72,7 @@ privateなチーム共有は`caveat sync`、公開は`caveat publish`の封緘mi
 | AI が自覚しないもがきも検出 | ✅ transcript シグナル抽出 | ❌ | ❌ | ❌ | ❌ |
 | 外部仕様の罠と repo 固有メモを混在管理 | ✅ public / private 2 tier | ⚠️ 分離なし | ⚠️ 分離なし | ⚠️ | ⚠️ |
 
-**ステータス**: v0.21.21候補。Claude Code、Codex、Cursorにnative統合経路があり、GrokにもMCPを登録します。
+**ステータス**: v0.21.22候補。Claude Code、Codex、Cursorにnative統合経路があり、GrokにもMCPを登録します。
 
 managed導入のAI案内は、PATHのcommandではなく登録済みの `caveat_get`・`caveat_update`・`caveat_record`・`caveat_sync` を使います。`caveat_sync` は既定remoteへ私有知識をpushし、clientの確認方針を維持します。client timeoutでも進行中のsyncは中断せず、遅れて完了した結果は deployment status の ownSync に残します。runningは成功ではありません。MCP toolが無い場合はglobal CLIや別contextへ戻さず停止します。
 
@@ -269,8 +269,8 @@ credential fileの場所を書きます。
 ```
 
 両方のキーが必要です。`runtimeErrors: true`が無ければ記録されず、絶対パスのcredentialが
-無ければ送信されません。credential fileはcollectorが発行し、`url`・`key_id`・`secret`を
-持ちます。通常のfile（symlinkではない）で、本人だけが読める場合に限って使います。POSIXでは
+無ければ送信されません。credential fileはcollectorが発行し、`url`・`key_id`と、`secret`（HMAC）または
+署名コマンド（ES256、後述）のどちらかを持ちます。通常のfile（symlinkではない）で、本人だけが読める場合に限って使います。POSIXでは
 所有者が本人でgroup・otherの権限が無いこと、Windowsでは所有者が本人またはAdministratorsで、
 本人・SYSTEM・Administrators以外に権限が無いことです。満たさなければ何も送りません。
 
@@ -282,14 +282,37 @@ component、固定のmessage template、severity、status、回数、初回と�
 `Authorization: BugHub-HMAC-SHA256 key_id=<key_id>, ts=<UNIX秒>, sig=<16進>`を付け、`sig`は
 `HMAC-SHA256(secret, ts + "\n" + 本文のSHA-256の16進)`です。
 
+**ES256（hostにsecretを置かない）**: `"alg": "ES256"`のcredential fileは`secret`を持たず、
+署名コマンドとcollectorの応答公開鍵を持ちます。
+
+```json
+{
+  "url": "http://collector.example/api/products/v1/runtime-errors",
+  "key_id": "host.caveat.es256-0123abcd",
+  "alg": "ES256",
+  "signer": { "argv": ["/path/to/auth", "sign", "item-name"], "cwd": "/absolute/folder" },
+  "response_public_key": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"
+}
+```
+
+Caveatは`signer.argv`をshellを通さずに直接実行します（`cwd`は任意の絶対パス）。標準入力には
+`ts + "\n" + 本文のSHA-256の16進`を書いたfileを渡します。pipeにしないのは、Windowsの`ssh`が
+pipeでハングするためです。コマンドは生のr‖s（64バイト）のES256署名をbase64で出力します。
+終了コード1は鍵の持ち主の拒否、それ以外の失敗は利用不可です。リクエストには
+`Authorization: BugHub-ES256 key_id=<key_id>, ts=<UNIX秒>, sig=<base64>`を付けます。
+fileはコマンドを指すので、本人だけが読めるかの検査は同じように行います。`alg`と`secret`が
+両方あるfileは無効です。`alg`が無いfileはこれまでどおりHMACで動きます。
+
 記録を受領済みにするのは、collectorが`200`で`accepted: true`、同じ`report_id`、
-`HMAC-SHA256(secret, report_id + "\n" + received_at)`と一致する`sig`を返した時だけです。
+`HMAC-SHA256(secret, report_id + "\n" + received_at)`と一致する`sig`を返した時だけです
+（ES256では`sig_alg: "ES256"`と、`report_id + "\n" + received_at`への署名（base64のr‖s）が
+`response_public_key`で検証できること）。
 署名の無い`200`やredirectを含むそれ以外の応答では、記録は未受領のまま残り、後で送り直します。
 送信の失敗そのものはruntime errorとして記録しません。
 
 送信は切り離したworkerが行い、hookは通信を待ちません。hookが失敗した直後とsession終了時に、
 未受領の記録がある場合だけ起動します。受領のあとは1時間、通信やserverの失敗のあとは10分、
-時刻のずれのあとは1時間、credentialや報告の拒否のあとは6時間あけます。すぐ送る時と、
+時刻のずれのあとは1時間、credentialや報告の拒否、署名コマンドの拒否のあとは6時間、署名コマンドが使えない時は10分あけます。すぐ送る時と、
 直近の結果を見る時は次を使います。
 
 ```sh
