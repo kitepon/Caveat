@@ -316,6 +316,7 @@ describe('runtime error report ES256 (external signer)', () => {
   const SIGNER = [
     "import { readFileSync, writeFileSync } from 'node:fs';",
     "import { createPrivateKey, sign } from 'node:crypto';",
+    "import { spawn } from 'node:child_process';",
     "const [mode, keyFile] = process.argv.slice(2);",
     "if (mode === 'refuse') process.exit(1);",
     "if (mode === 'fail') process.exit(2);",
@@ -325,6 +326,7 @@ describe('runtime error report ES256 (external signer)', () => {
     "  writeFileSync(keyFile + '.cwd', process.cwd());",
     "  const signature = sign('sha256', message, { key: createPrivateKey(readFileSync(keyFile)), dsaEncoding: 'ieee-p1363' });",
     "  process.stdout.write((mode === 'short' ? signature.subarray(0, 10) : signature).toString('base64'));",
+    "  if (mode === 'linger') spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: ['ignore', 1, 'ignore'], detached: true, windowsHide: true }).unref();",
     "}",
   ].join('\n');
 
@@ -355,6 +357,18 @@ describe('runtime error report ES256 (external signer)', () => {
     // 署名者は credential の cwd で動き、端末には秘密が無い。
     expect(realpathSync(readFileSync(keyFile + '.cwd', 'utf8'))).toBe(realpathSync(dir));
     expect(readFileSync(join(dirname(runtimeErrorsStatePath(env)), 'runtime-error-report.json'), 'utf8')).not.toContain('PRIVATE');
+    expect(pending(env)).toBe(0);
+  });
+
+  it('署名の後にstdoutを持ち続ける子がいても、署名者の終了で完了する(ssh.exeのpipe保持の再現)', async () => {
+    const { url } = await receiver(receipt(responseKey.privateKey));
+    const { env } = es256Host(url, 'linger');
+    recordRuntimeError('CAVEAT.SYNC_FAILED', at('2026-10-03T07:00:00.000Z', env));
+    const options = at('2026-10-03T08:00:00.000Z', env);
+    options.signerTimeoutMs = 3000;
+    const started = Date.now();
+    expect(await sendRuntimeErrorReport(options)).toMatchObject({ status: 'sent', outcome: 'accepted' });
+    expect(Date.now() - started).toBeLessThan(3000);
     expect(pending(env)).toBe(0);
   });
 

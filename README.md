@@ -76,7 +76,7 @@ by who you choose to subscribe to via `caveat community add <github-url>`.
 | Catches struggle the AI didn't self-report | ✅ transcript signal mining | ❌ | ❌ | ❌ | ❌ |
 | Mixes external-spec gotchas with repo-specific context | ✅ public / private tiers | ⚠️ no separation | ⚠️ no separation | ⚠️ | ⚠️ |
 
-**Status**: v0.21.22 candidate. Claude Code, Codex, and Cursor have native integration
+**Status**: v0.21.23 candidate. Claude Code, Codex, and Cursor have native integration
 paths. Single-user and small-team workflows are the primary supported path.
 There is no central DB and install does not auto-subscribe to one.
 
@@ -375,7 +375,8 @@ where `sig` is `HMAC-SHA256(secret, ts + "\n" + hex(SHA-256(body)))`.
 Caveat runs `signer.argv` directly (no shell, optional absolute `cwd`) with a file
 containing `ts + "\n" + hex(SHA-256(body))` as standard input, a file rather than
 a pipe because Windows `ssh` hangs on pipes. The command prints the base64 of the
-raw 64-byte r‖s ES256 signature; exit code 1 means the key holder refused, any
+raw 64-byte r‖s ES256 signature (read back from a file too: under a remote SSH session
+Windows `ssh.exe` can keep a stdout pipe open after printing); exit code 1 means the key holder refused, any
 other failure means it was unavailable. The request carries
 `Authorization: BugHub-ES256 key_id=<key_id>, ts=<unix seconds>, sig=<base64>`.
 The file names a command, so the same owner-only check applies. A file with both

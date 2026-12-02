@@ -4,6 +4,11 @@ All notable changes are documented here. Format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.21.23] — 2026-12-02
+
+### Fixed
+- ES256 signer commands now have their standard output read from a private temporary file instead of a pipe. On Windows, `ssh.exe` can keep a stdout pipe open after printing the signature under a remote SSH session, which made `spawnSync` wait until the timeout and report `signer_failed` although the signature was correct.
+
 ## [0.21.22] — 2026-11-28
 
 ### Added
