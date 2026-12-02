@@ -158,19 +158,24 @@ function loadCredential(path: string, isWin: boolean, options: RuntimeErrorRepor
 function runSigner(signer: Signer, message: string, options: RuntimeErrorReportOptions): string {
   const dir = mkdtempSync(join(tmpdir(), 'caveat-sign-'));
   let fd: number | null = null;
+  let outFd: number | null = null;
   try {
     const file = join(dir, 'message');
     writeFileSync(file, message, { mode: 0o600, flag: 'wx' });
     fd = openSync(file, constants.O_RDONLY);
-    const run = spawnSync(signer.argv[0]!, signer.argv.slice(1), { cwd: signer.cwd ?? undefined, stdio: [fd, 'pipe', 'ignore'], encoding: 'utf8', timeout: options.signerTimeoutMs ?? SIGNER_TIMEOUT_MS, windowsHide: true, maxBuffer: 4096 });
+    // stdout is a file too: a held-open stdout pipe (Windows ssh.exe under a remote SSH session) would stall spawnSync until the timeout.
+    const outFile = join(dir, 'signature');
+    outFd = openSync(outFile, 'wx', 0o600);
+    const run = spawnSync(signer.argv[0]!, signer.argv.slice(1), { cwd: signer.cwd ?? undefined, stdio: [fd, outFd, 'ignore'], timeout: options.signerTimeoutMs ?? SIGNER_TIMEOUT_MS, windowsHide: true });
     if (run.error === undefined && run.status === 1) throw new ReportFailure('signer_refused');
     if (run.error !== undefined || run.status !== 0) throw new ReportFailure('signer_failed');
-    const text = run.stdout.trim();
+    const text = readFileSync(outFile, 'utf8').slice(0, 4096).trim();
     const raw = Buffer.from(text, 'base64');
     if (raw.length !== 64 || raw.toString('base64') !== text) throw new ReportFailure('signer_failed');
     return text;
   } finally {
     if (fd !== null) closeSync(fd);
+    if (outFd !== null) closeSync(outFd);
     rmSync(dir, { recursive: true, force: true });
   }
 }
