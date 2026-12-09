@@ -4,6 +4,9 @@ All notable changes are documented here. Format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Security
+- Updated the local web server's pinned `hono` 4.13.14 → 4.13.16 and `@hono/node-server` 2.1.5 → 2.1.6, and `semver` 7.8.5 → 7.8.6 (dependency maintenance, ZW015). The Hono/node-server advisories fixed upstream cover `mount()`, `RegExpRouter`, `validator('form')`, `css`, `csrf()`, `upgradeWebSocket` and raw backslash request paths; Caveat's web UI uses only plain routes, so this is a routine update, not an exposed hole. No behavior change.
+
 ## [0.21.23] — 2026-12-02
 
 ### Fixed

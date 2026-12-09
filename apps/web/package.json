@@ -19,8 +19,8 @@
   },
   "dependencies": {
     "@caveat/core": "workspace:*",
-    "@hono/node-server": "2.1.5",
-    "hono": "4.13.14",
+    "@hono/node-server": "2.1.6",
+    "hono": "4.13.16",
     "markdown-it": "14.3.3"
   },
   "devDependencies": {
