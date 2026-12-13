@@ -19,8 +19,11 @@ permissions:
 jobs:
   ownership:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
       - name: product owns its CI contract
         shell: bash
         run: |
@@ -36,6 +39,60 @@ jobs:
             echo '外部actionは40桁のcommit SHAへ固定してください。' >&2
             exit 1
           fi
+
+  affected-tests:
+    # PRだけ。差分に関わる単体試験をtestgateで絞る（docs/ci-template.md）。全体試験は下のfullが担う。
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - name: check if code changed
+        id: diff
+        shell: bash
+        run: |
+          BASE="origin/${{ github.base_ref }}"
+          CHANGED=$(git diff --name-only "$BASE"...HEAD)
+          if [ -n "$CHANGED" ] && echo "$CHANGED" | grep -qvE '\.(md|txt|png|jpe?g|gif|svg|webp)$|^LICENSE$'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "Docs/assets-only change; skipping install and tests."
+          fi
+      - name: Node
+        if: steps.diff.outputs.code == 'true'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22.x"
+          package-manager-cache: false
+      - name: install dependencies
+        if: steps.diff.outputs.code == 'true'
+        shell: bash
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: build
+        if: steps.diff.outputs.code == 'true'
+        shell: bash
+        run: pnpm build
+      - name: run affected tests via testgate
+        if: steps.diff.outputs.code == 'true'
+        shell: bash
+        run: |
+          # ワークツリー外へSHA固定で取得する（リポ内だと未追跡ファイルとして差分を汚す）。v0.3.37
+          rm -rf "${{ runner.temp }}/testgate"
+          git init -q "${{ runner.temp }}/testgate"
+          git -C "${{ runner.temp }}/testgate" fetch -q --depth 1 https://github.com/kitepon/testgate.git a847b74301bb1324c9c64739795113c3f3637a1d
+          git -C "${{ runner.temp }}/testgate" checkout -q FETCH_HEAD
+          # vitestはパッケージごとに設定があるため、パッケージ別に単一ランナーを直接渡す。
+          for pkg in packages/core apps/cli apps/mcp apps/web; do
+            node "${{ runner.temp }}/testgate/bin/testgate.mjs" run --cwd "$pkg" \
+              --base "origin/${{ github.base_ref }}" \
+              -- pnpm exec vitest run
+          done
+          tail -n 4 "${XDG_STATE_HOME:-$HOME/.local/state}/testgate/log.jsonl" || true
 
   full:
     # 製品側の検証契約を dotagents の将来変更から独立させる。

@@ -29,6 +29,7 @@ permissions:
 jobs:
   classify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       product_change: ${{ steps.changes.outputs.product_change }}
     steps:
