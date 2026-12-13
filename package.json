@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "node scripts/pnpm.mjs -r build",
-    "test": "node scripts/pnpm.mjs -r test",
+    "test": "node scripts/test.mjs",
     "typecheck": "node scripts/pnpm.mjs -r typecheck",
     "check:docs": "node scripts/check-current-docs.mjs",
     "test:release-gate": "node --test scripts/verify-release-commit.test.mjs",
