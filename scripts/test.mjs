@@ -24,7 +24,7 @@ if (full || !existsSync(testgate)) {
 
 let status = 0;
 for (const pkg of packages) {
-  const code = run(process.execPath, [testgate, 'run', '--cwd', pkg, '--base', base, '--', process.execPath, pnpm, 'exec', 'vitest', 'run']);
+  const code = run(process.execPath, [testgate, 'run', '--cwd', pkg, '--base', base, '--', 'pnpm', 'exec', 'vitest', 'run']);
   if (code !== 0) status = code;
 }
 process.exit(status);
