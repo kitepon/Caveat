@@ -22,6 +22,11 @@ on:
         required: false
         default: all
         type: string
+      macos-full:
+        description: macOSでも全件試験を実行する
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -113,6 +118,8 @@ jobs:
         environment: ${{ fromJSON(inputs.environment != 'all' && format('["{0}"]', inputs.environment) || '["macos-native","linux-workstation","windows-native"]') }}
     timeout-minutes: ${{ matrix.environment == 'windows-native' && 45 || 30 }}
     runs-on: [self-hosted, factory, "${{ matrix.environment }}"]
+    env:
+      PRODUCT_CI_MACOS_FULL: ${{ inputs.macos-full && '1' || '' }}
     steps:
       - name: checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
