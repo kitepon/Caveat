@@ -12,6 +12,10 @@ on:
         type: choice
         default: all
         options: [all, macos-native, linux-workstation, windows-native]
+      macos_full:
+        description: macos-nativeでも全件試験を実行する
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -134,6 +138,7 @@ jobs:
     uses: ./.github/workflows/product-full-ci.yml
     with:
       environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'all' }}
+      macos-full: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_full }}
       dependency-command: corepack pnpm install --frozen-lockfile
       documentation-command: node scripts/check-current-docs.mjs
       full-command: >-
@@ -141,8 +146,5 @@ jobs:
         corepack pnpm build &&
         node scripts/ci-toolchain.mjs native &&
         node scripts/check-global-processes.mjs &&
-        corepack pnpm typecheck &&
-        corepack pnpm check:release-smoke &&
-        corepack pnpm test:claude-fresh-session-smoke &&
-        corepack pnpm test --full &&
+        node scripts/product-ci-tests.mjs &&
         node scripts/managed-native-hash-proof.mjs

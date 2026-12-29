@@ -379,6 +379,9 @@ Before accepting the re-exec launcher for all callers, record these separate res
 | Future additional fd/private channel | Keep transports empty and diagnostics disconnected; before any capability claim, prove descriptor ownership/peer/EOF/nonblocking/cancellation across the re-exec and actual shim |
 
 POSIX ready-entry SIGINT/SIGTERM tests are selected only on POSIX; Windows skips are explicit missing acceptance.
+On `macos-native` the product CI runs only the macOS-specific test list in `scripts/product-ci-tests.mjs` (plus
+build, native, global-process and hash-proof checks); Linux and Windows run typecheck, release smoke and the full
+suite. Dispatch the CI workflow with `macos_full` to run the full suite on macOS.
 The canonical three-OS CI uses each runner's installed Node and does not establish the exact minimum on all OSes.
 Minimum-Node private147 and the 3OS x 4harness actual-use matrix remain separate, unverified acceptance.
 Local fake-entry regressions, build/pack and CI do not authorize real diagnostics/sync, host configuration,
