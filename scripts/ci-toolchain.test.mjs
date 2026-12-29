@@ -56,7 +56,7 @@ test('known affected Node boundaries are refused with their primary source', () 
   for (const version of ['24', '24.22', '24.22.1-rc.1', 'invalid']) assert.throws(() => assertNodeAllowed(version));
 });
 test('native CI uses host Node without setup-node or exact pin and checks actual SQLite capability', () => {
-  const full = workflow('product-full-ci.yml').jobs.full.steps;
+  const full = workflow('product-full-ci.yml').jobs.linux.steps;
   assert.ok(!full.some(step => step.uses?.startsWith('actions/setup-node@')));
   const command = workflow('ci.yml').jobs.full.with['full-command'];
   assert.match(command, /ci-toolchain\.mjs version && corepack pnpm build && node scripts\/ci-toolchain\.mjs native/);

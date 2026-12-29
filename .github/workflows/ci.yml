@@ -44,6 +44,15 @@ jobs:
             exit 1
           fi
 
+      - name: macos-native jobs stay behind the CI intake gate
+        shell: bash
+        run: |
+          rm -rf "${{ runner.temp }}/testgate"
+          git init -q "${{ runner.temp }}/testgate"
+          git -C "${{ runner.temp }}/testgate" fetch -q --depth 1 https://github.com/kitepon/testgate.git 112c18568e6e62f8d1cdf4405dbaadb6d2b1d93e
+          git -C "${{ runner.temp }}/testgate" checkout -q FETCH_HEAD
+          node "${{ runner.temp }}/testgate/bin/testgate.mjs" check-mac-scope --workflows-only --gha-annotations
+
   affected-tests:
     # PRだけ。差分に関わる単体試験をtestgateで絞る（docs/ci-template.md）。全体試験は下のfullが担う。
     if: github.event_name == 'pull_request'
@@ -138,7 +147,7 @@ jobs:
     uses: ./.github/workflows/product-full-ci.yml
     with:
       environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'all' }}
-      macos-full: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_full }}
+      macos_full: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_full }}
       dependency-command: corepack pnpm install --frozen-lockfile
       documentation-command: node scripts/check-current-docs.mjs
       full-command: >-

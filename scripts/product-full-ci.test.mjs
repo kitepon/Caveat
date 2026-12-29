@@ -10,7 +10,7 @@ const callerPath = new URL('../.github/workflows/ci.yml', import.meta.url);
 
 test('Windows full native suite has a bounded completion budget without extending other OS jobs', () => {
   const workflow = yaml.load(readFileSync(workflowPath, 'utf8'), { schema: yaml.JSON_SCHEMA });
-  assert.equal(workflow.jobs.full['timeout-minutes'], "${{ matrix.environment == 'windows-native' && 45 || 30 }}");
+  assert.deepEqual(['linux', 'windows', 'macos'].map(name => workflow.jobs[name]['timeout-minutes']), [30, 45, 30]);
 });
 
 test('現役の3環境だけを製品CIへ割り当てる', () => {
@@ -19,17 +19,21 @@ test('現役の3環境だけを製品CIへ割り当てる', () => {
   assert.deepEqual(caller.on.workflow_dispatch.inputs.environment.options,
     ['all', 'macos-native', 'linux-workstation', 'windows-native']);
   assert.ok(source.includes('["macos-native","linux-workstation","windows-native"]'));
+  const { jobs } = yaml.load(source, { schema: yaml.JSON_SCHEMA });
+  assert.deepEqual(jobs.macos.needs, ['classify', 'linux']);
+  assert.equal(jobs.windows.needs, 'classify');
+  assert.deepEqual(jobs.gate.needs, ['classify', 'linux', 'windows', 'macos']);
   assert.doesNotMatch(source, /linux-native|wsl2/);
 });
 
 test('windows-native product CI uses PowerShell 7 only', () => {
   const source = readFileSync(workflowPath, 'utf8');
   const workflow = yaml.load(source, { schema: yaml.JSON_SCHEMA });
-  const steps = workflow?.jobs?.full?.steps;
-  assert.ok(Array.isArray(steps), 'jobs.full.steps must exist');
+  const steps = workflow?.jobs?.windows?.steps;
+  assert.ok(Array.isArray(steps), 'jobs.windows.steps must exist');
 
   const windowsSteps = steps.filter((step) =>
-    typeof step?.if === 'string' && step.if.includes("matrix.environment == 'windows-native'"));
+    typeof step?.if === 'string' && step.if.includes("runner.os == 'Windows'"));
   assert.deepEqual(
     windowsSteps.map((step) => step.name),
     ['logical CPU parallelism', 'dependency install', 'product full test'],

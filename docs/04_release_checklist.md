@@ -381,7 +381,8 @@ Before accepting the re-exec launcher for all callers, record these separate res
 POSIX ready-entry SIGINT/SIGTERM tests are selected only on POSIX; Windows skips are explicit missing acceptance.
 On `macos-native` the product CI runs only the macOS-specific test list in `scripts/product-ci-tests.mjs` (plus
 build, native, global-process and hash-proof checks); Linux and Windows run typecheck, release smoke and the full
-suite. Dispatch the CI workflow with `macos_full` to run the full suite on macOS.
+suite. The list lives only in `.testgate-mac.json`; `testgate check-mac-scope` verifies it before any OS job
+starts, macOS starts after Linux succeeds, and `full / gate` is the required check for the planned environments. Dispatch the CI workflow with `macos_full` to run the full suite on macOS.
 The canonical three-OS CI uses each runner's installed Node and does not establish the exact minimum on all OSes.
 Minimum-Node private147 and the 3OS x 4harness actual-use matrix remain separate, unverified acceptance.
 Local fake-entry regressions, build/pack and CI do not authorize real diagnostics/sync, host configuration,
