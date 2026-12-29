@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "mode": "narrowed",
+  "tests": [
+    "packages/core/tests/managedMacProcessNative.test.ts",
+    "packages/core/tests/managedGlobalProcesses.test.ts",
+    "packages/core/tests/managedGlobalGuard.test.ts",
+    "packages/core/tests/managedGlobalPreservation.test.ts",
+    "apps/cli/tests/smoke.test.ts",
+    "apps/cli/tests/hookCmd.test.ts",
+    "apps/cli/tests/codexHookInstall.test.ts",
+    "scripts/ci-toolchain.test.mjs",
+    "scripts/cli-bootstrap.test.mjs",
+    "scripts/process-command.test.mjs",
+    "scripts/managed-native-hash-proof.test.mjs",
+    "scripts/product-ci-tests.test.mjs"
+  ]
+}
