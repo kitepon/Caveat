@@ -186,6 +186,66 @@ command assets, and timeout validation behind
 those rules. Omitting `--require-connector cursor` preserves the v1 aggregate's
 existing Claude/Codex readiness meaning for hosts where Cursor is not required.
 
+### Cursor record reminder (stop signals)
+
+Cursor transcripts are `{role, message}` lines with `tool_use` items and no tool results, plus
+`{type: 'turn_ended', status}` lines (observed with cursor-agent 2026.12.29). The Claude transcript
+parser finds nothing in them, so Cursor has its own signal source. Tool failures exist only in
+`postToolUseFailure` payloads.
+
+#### Cursor stop function diagram
+
+```mermaid
+flowchart TB
+  H[cursor-hook adapter] --> R[record tool failure]
+  H --> C[readCursorSessionSignals in core]
+  H --> Q[queueStopForSession, existing]
+```
+
+#### Cursor stop data flow
+
+```mermaid
+flowchart LR
+  F[postToolUseFailure payload] --> A[cursor adapter: post-tool-use]
+  A -->|error snippet| S[(caveatHome/cursor-failures/session.jsonl)]
+  A --> N[tool-error search and delivery, unchanged]
+  T[stop payload: transcript_path] --> P[core: readCursorSessionSignals]
+  S --> P
+  P -->|SessionSignals| Q[queueStopForSession, unchanged]
+  Q --> R[(pending reminders)] --> D[next beforeSubmitPrompt or postToolUse delivery]
+```
+
+#### Cursor stop state
+
+```mermaid
+stateDiagram-v2
+  [*] --> NoSignal
+  NoSignal --> HasSignal: postToolUseFailure, append snippet
+  NoSignal --> Queued: stop, transcript repeat or web
+  HasSignal --> Queued: stop
+  Queued --> Delivered: next delivery, acknowledged
+  Delivered --> Queued: stop with new signal kind or related trap
+```
+
+| State | postToolUseFailure | stop | beforeSubmitPrompt / postToolUse |
+|---|---|---|---|
+| no signal | append snippet -> has signal | transcript has repeat edit / repeat Shell / web: queue -> queued; else stay | stay |
+| has signal | append (first 5 kept) | queue -> queued | stay |
+| queued (pending) | append | same signal kinds: nothing; new kind or related trap: queue | deliver, acknowledge -> delivered |
+| delivered | append | same signal kinds: nothing; new kind or related trap: queue | stay |
+
+Contract:
+
+- `readCursorSessionSignals(transcriptPath, failureSnippets) -> SessionSignals | null` (`@caveat/core`).
+  Counts `Write` / `StrReplace` per `path` (more than once), repeated `Shell` `command`, `WebSearch`,
+  `WebFetch`, and `failureSnippets` as tool failures. Other tool names and unreadable lines are ignored.
+  A missing or unreadable transcript still returns the failures.
+- The failure file is owned by the Cursor adapter, lives with `cursor-stop-state`, holds at most five
+  truncated snippets and is never synced. A write failure goes to stderr and the hook continues.
+- `stop_hook_active`, dedupe key, pending store and delivery are the existing ones.
+- Headless `cursor-agent -p` does not run `stop` or `beforeSubmitPrompt`, so it gets neither.
+  The desktop app is not verified.
+
 ## Proposal Artifact Evaluation Boundary
 
 Claude と Codex の検索器は共通でも、reminder の配送契約とタイミングは同一ではない。
