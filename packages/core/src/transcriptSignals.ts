@@ -52,6 +52,93 @@ function parseTimestamp(raw: unknown): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
+function readTranscript(transcriptPath: string): string | null {
+  if (!transcriptPath || !existsSync(transcriptPath)) return null;
+  try {
+    return readFileSync(transcriptPath, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+function repeatedEdits(editCounts: Map<string, number>): FileEditCount[] {
+  return [...editCounts.entries()]
+    .filter(([, c]) => c > 1)
+    .map(([path, count]) => ({ path, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, MAX_FILE_EDIT_ENTRIES);
+}
+
+function repeatedCommands(counts: Map<string, number>): number {
+  return [...counts.values()].filter((c) => c > 1).length;
+}
+
+/** One failed Cursor tool call, as its hook payload reported it. */
+export interface CursorToolFailure {
+  topic: string;
+  error: string;
+}
+
+const CURSOR_EDIT_TOOLS = new Set(['Write', 'StrReplace', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+/**
+ * Cursor transcripts are `{role, message}` lines without tool results, so
+ * failures come from the adapter's hook records. Returns null only when there
+ * is neither a readable transcript nor a recorded failure.
+ */
+export function readCursorSessionSignals(
+  transcriptPath: string,
+  failures: readonly CursorToolFailure[],
+): SessionSignals | null {
+  const raw = readTranscript(transcriptPath);
+  if (raw === null && failures.length === 0) return null;
+
+  const editCounts = new Map<string, number>();
+  const shellCounts = new Map<string, number>();
+  const searchQueries: string[] = [];
+  let webSearchCount = 0;
+  let webFetchCount = 0;
+
+  for (const line of (raw ?? '').split('\n')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isRecord(parsed) || !isRecord(parsed.message) || !Array.isArray(parsed.message.content)) continue;
+    for (const item of parsed.message.content) {
+      if (!isRecord(item) || item.type !== 'tool_use' || typeof item.name !== 'string') continue;
+      const input = isRecord(item.input) ? item.input : {};
+      if (CURSOR_EDIT_TOOLS.has(item.name)) {
+        const p = input.path ?? input.file_path;
+        if (typeof p === 'string' && p) editCounts.set(p, (editCounts.get(p) ?? 0) + 1);
+      } else if (item.name === 'WebSearch') {
+        webSearchCount += 1;
+        const query = input.query ?? input.search_term;
+        if (typeof query === 'string' && searchQueries.length < MAX_SEARCH_QUERIES) {
+          searchQueries.push(query.slice(0, MAX_SEARCH_QUERY_LENGTH));
+        }
+      } else if (item.name === 'WebFetch') {
+        webFetchCount += 1;
+      } else if (item.name === 'Shell' && typeof input.command === 'string' && input.command) {
+        shellCounts.set(input.command, (shellCounts.get(input.command) ?? 0) + 1);
+      }
+    }
+  }
+
+  return {
+    toolFailureCount: failures.length,
+    fileEditCounts: repeatedEdits(editCounts),
+    webSearchCount,
+    webFetchCount,
+    bashRetryCount: repeatedCommands(shellCounts),
+    durationMinutes: 0,
+    errorSnippets: failures.map(({ error }) => error).filter(Boolean).slice(-MAX_ERROR_SNIPPETS),
+    searchQueries,
+  };
+}
+
 /**
  * Parse a Claude Code session JSONL transcript and extract objective
  * struggle-fingerprint signals. Returns null when the file is missing /
@@ -60,14 +147,8 @@ function parseTimestamp(raw: unknown): number | undefined {
  * detected" via `hasAnyStruggleSignal`.
  */
 export function readSessionSignals(transcriptPath: string): SessionSignals | null {
-  if (!transcriptPath || !existsSync(transcriptPath)) return null;
-
-  let raw: string;
-  try {
-    raw = readFileSync(transcriptPath, 'utf-8');
-  } catch {
-    return null;
-  }
+  const raw = readTranscript(transcriptPath);
+  if (raw === null) return null;
 
   const editCounts = new Map<string, number>();
   const bashCounts = new Map<string, number>();
@@ -131,13 +212,8 @@ export function readSessionSignals(transcriptPath: string): SessionSignals | nul
     }
   }
 
-  const fileEditCounts: FileEditCount[] = [...editCounts.entries()]
-    .filter(([, c]) => c > 1)
-    .map(([path, count]) => ({ path, count }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, MAX_FILE_EDIT_ENTRIES);
-
-  const bashRetryCount = [...bashCounts.values()].filter((c) => c > 1).length;
+  const fileEditCounts = repeatedEdits(editCounts);
+  const bashRetryCount = repeatedCommands(bashCounts);
 
   const durationMinutes =
     firstTs !== undefined && lastTs !== undefined

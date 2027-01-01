@@ -53,6 +53,9 @@ three-turn context projection.
 Cursor uses its native `beforeSubmitPrompt`, `postToolUse`,
 `postToolUseFailure`, and `stop` events. Caveat formats the same retrieval and
 pending-reminder results for Cursor without replacing unrelated Cursor hooks.
+The end-of-session record reminder reads Cursor's own transcript and failed-tool
+hooks. Headless `cursor-agent -p` runs neither `stop` nor `beforeSubmitPrompt`, so
+it gets no record reminder; the Cursor desktop app is not verified.
 
 For unmanaged npm installations, the next action in a reminder follows the active host. Claude uses the Caveat
 MCP tools. Codex and Cursor inspect an entry with
@@ -76,7 +79,7 @@ by who you choose to subscribe to via `caveat community add <github-url>`.
 | Catches struggle the AI didn't self-report | ✅ transcript signal mining | ❌ | ❌ | ❌ | ❌ |
 | Mixes external-spec gotchas with repo-specific context | ✅ public / private tiers | ⚠️ no separation | ⚠️ no separation | ⚠️ | ⚠️ |
 
-**Status**: v0.21.23 candidate. Claude Code, Codex, and Cursor have native integration
+**Status**: v0.21.24 candidate. Claude Code, Codex, and Cursor have native integration
 paths. Single-user and small-team workflows are the primary supported path.
 There is no central DB and install does not auto-subscribe to one.
 

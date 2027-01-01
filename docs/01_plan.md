@@ -114,7 +114,7 @@ package version, not evidence that another running client adopted it.
 | CLI adapters → knowledge / hooks / operations | Existing validated command and host payloads; Caveat owns markdown, derived index, pending reminders, sync, diagnostics, managed deployment and recovery. | Existing contracts in this document remain unchanged. The new exporter does not enter these operations. |
 | CLI `harness-entries` → `harnessEntries` | Optional seat home (default OS home), invoked CLI path, OS and repeatable harness selection (`claude`, `codex`, `grok`, `cursor`; default all four). Caveat owns the exporter. | Resolve the public managed registration entry for that home, then construct one JSON document without a `CliContext`. Selected harnesses get their own MCP and hooks only; Grok has no hooks. Invalid selections fail before output or mutation. |
 | `harnessEntries` → MCP / hook definitions | `createMcpRegistration` comes from `mcpInstall.ts:installMcpClient`; `claudeHookCommand` / `claudeHookEntry` come from `claudeInstall.ts:hookCommand/upsertHook`, with equivalent Codex/Cursor helpers in their installers. | The exporter and standalone installers reuse these exported native-definition helpers. Native MCP entries cover Claude, Codex, Grok and Cursor; no Gemini. Claude/Codex native hook groups and Cursor native hook items keep their event order, command quoting and fields. |
-| Caveat E1 → BellTeam CLI registration | `{schema, product:'caveat', version, mcpServers:{caveat:{claude,codex,grok,cursor}}, hooks:{claude,codex,cursor}, settings:{codex:{'features.hooks':true}}, owns:{commandIncludes:['caveat.js','caveat.mjs']}}`. The Codex MCP entry declares `env_vars:['CAVEAT_HOME','GIT_CONFIG_GLOBAL','GH_CONFIG_DIR']` (names only, never values) because Codex passes stdio MCP servers only its default environment; an unset name is omitted by Codex. E2 invokes the intended seat's selected managed launcher; `--home` alone cannot select a package when that home has no managed pointer. | BellTeam owns target availability, provider commands/APIs, atomic hook writes, Cursor's file envelope and Codex positional trust. Absent key means no entry: Caveat emits no Gemini MCP, Grok hooks or Cursor permissions. Ownership substrings still match env-prefixed commands. Caveat never reads BellTeam storage. |
+| Caveat E1 → BellTeam CLI registration | `{schema, product:'caveat', version, mcpServers:{caveat:{claude,codex,grok,cursor}}, hooks:{claude,codex,cursor}, settings:{codex:{'features.hooks':true}}, owns:{commandIncludes:['caveat.js','caveat.mjs']}}`. The Codex MCP entry declares `env_vars:['CAVEAT_HOME','GIT_CONFIG_GLOBAL','GIT_CONFIG_SYSTEM','GH_CONFIG_DIR']` (names only, never values) because Codex passes stdio MCP servers only its default environment; an unset name is omitted by Codex. E2 invokes the intended seat's selected managed launcher; `--home` alone cannot select a package when that home has no managed pointer. | BellTeam owns target availability, provider commands/APIs, atomic hook writes, Cursor's file envelope and Codex positional trust. Absent key means no entry: Caveat emits no Gemini MCP, Grok hooks or Cursor permissions. Ownership substrings still match env-prefixed commands. Caveat never reads BellTeam storage. |
 | Existing owned item → BellTeam merged apply | Under E1's “Merge inside an item” contract, declared MCP fields win; undeclared user fields stay. Env merges by key with E1 winning conflicts; `env:{}` clears nothing. Declared hook fields replace, while undeclared fields and native group metadata stay. The provider API receives the merged whole entry. | BellTeam's confirmed consumer contract owns this merge. Hook command strings are E1's exactly; the consumer does not prepend an existing env prefix. |
 | Existing standalone installers → CLI configuration | Existing home overrides and installed host availability; selected managed launcher or invoked CLI. | Existing installation/uninstallation, consent, backup, write and readback behavior stays active. Publishing E1 does not transfer writer ownership. |
 | BellTeam applied notice → managed writer handoff | Only after BellTeam is live and Molly sends its one `applied` result; Trony owns the startup maintainer. | A later managed-only change retires registration writers in serialized order. This exporter does not disable them, remove entries, or change standalone operation. |
@@ -899,9 +899,45 @@ Git/reindex lockは既存と共用し重複はSYNC_BUSY。clientのtimeout/cance
 
 ## Git子の安全境界（0.21.8）
 
-simple-git4.0.2/argv-parser2.0.1へ固定し、検出したunsafe categoryの自動許可をしない。EDITOR/VISUAL/GIT_EDITOR/GIT_SEQUENCE_EDITOR/PAGER/GIT_PAGERと不要なtraceは非対話子から外し、親envは変えない。GIT_CONFIG_GLOBALは利用者のglobal設定層の置き場所でありHOMEの.gitconfigと同じ信頼として受け入れる（0.21.21。named helper検証はこの層も読む）。それ以外の未検証GIT_CONFIG_*、SSH命令、askpass、その他のunsafe category/未知Git環境は値を出さないSyncError CAVEAT_GIT_ENV_UNSAFEで拒否する。署名したnamed helperとHTTPS protocolだけを製品が作る一つのGit instanceでopt-inする。
+simple-git4.0.2/argv-parser2.0.1へ固定し、検出したunsafe categoryの自動許可をしない。EDITOR/VISUAL/GIT_EDITOR/GIT_SEQUENCE_EDITOR/PAGER/GIT_PAGERと不要なtraceは非対話子から外し、親envは変えない。GIT_CONFIG_GLOBALは利用者のglobal設定層の置き場所でありHOMEの.gitconfigと同じ信頼として受け入れる（0.21.21）。system設定層の置き場所GIT_CONFIG_SYSTEMは/etc/gitconfigと同じ信頼として受け入れる（0.21.24）。githubUser指定時は両方を含む継承GIT_CONFIG*を子へ渡さない。それ以外の未検証GIT_CONFIG_*、SSH命令、askpass、その他のunsafe category/未知Git環境は値を出さないSyncError CAVEAT_GIT_ENV_UNSAFEで拒否する。署名したnamed helperとHTTPS protocolだけを製品が作る一つのGit instanceでopt-inする。
 
 4系のallowEnvironmentは、製品が検証・構成した子envを渡す仕組みでありunsafe flagを許す機能ではない。author/committer metadataと既TLS入力、製品固定の非対話/HTTP低速上限だけを既定入力として扱う。named時のGIT_ALLOW_PROTOCOL=httpsは製品生成値のみ。利用者のcore.askPassがある場合は値を読まず名前でCAVEAT_GITHUB_CONFIG_UNSUPPORTEDとし、空resetのためにallowUnsafeAskPassを追加しない。inline include/includeIf/trailer/略記とその他upstream guardは無効にしない。
+
+### Relocated system config layer
+
+`GIT_CONFIG_SYSTEM` names where the system config layer lives, as `GIT_CONFIG_GLOBAL` does for the global layer. Hosts such as BellTeam seats set it to a shared gitconfig. Sync accepts it with the same trust as `/etc/gitconfig`; every other `GIT_CONFIG_*` stays refused.
+
+#### System layer function diagram
+
+```mermaid
+flowchart TB
+  S[sync and autosync] --> V[nonInteractiveGitEnvironment: validate]
+  V --> G[createGit: one simple-git child]
+  V --> H[named helper: githubGitEnvironment]
+```
+
+#### System layer data flow
+
+```mermaid
+flowchart LR
+  E[process env] -->|GIT_CONFIG_SYSTEM, GIT_CONFIG_GLOBAL| V[validate: both are config layers]
+  E -->|other GIT_CONFIG_*, unknown GIT_*| X[CAVEAT_GIT_ENV_UNSAFE, no values]
+  V -->|no githubUser| G[git child reads both layers]
+  V -->|githubUser set| N[inherited config discarded, as today] --> G
+```
+
+#### System layer state
+
+No state is stored; each child is decided from its environment.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Validating
+  Validating --> Running: only reviewed layers
+  Validating --> Refused: any other Git override
+  Running --> [*]
+  Refused --> [*]
+```
 
 ## 保存と回収の機能・データフロー
 
@@ -939,6 +975,11 @@ CLI 0.21.21 ships two contract changes recorded above: the Git child boundary ac
 | --- | --- | --- |
 | Caveat package release | Accepted main source → archive → npm, as 0.21.20 | Registry bytes match the accepted archive. |
 | Deployment → BellTeam E1 | Molly places the fixed package and re-points `current` | BellTeam's generic applier merges the declared Codex `env_vars` at each seat's next configure; no BellTeam body change. |
+
+### Cursor reminder and seat sync release (0.21.24)
+
+CLI 0.21.24 ships the Cursor stop signal source (`docs/03_dual_agent_support.md`) and accepts
+`GIT_CONFIG_SYSTEM`, which E1's Codex MCP entry now declares in `env_vars`.
 
 ### ES256 report signing (0.21.22)
 

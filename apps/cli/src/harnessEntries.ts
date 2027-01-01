@@ -10,7 +10,7 @@ import { CAVEAT_VERSION } from './version.js';
 
 const clients: readonly McpClient[] = ['claude', 'codex', 'grok', 'cursor'];
 // Codex gives stdio MCP servers only its default env; forward these names (never values).
-const codexMcpEnvVars = ['CAVEAT_HOME', 'GIT_CONFIG_GLOBAL', 'GH_CONFIG_DIR'];
+const codexMcpEnvVars = ['CAVEAT_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GH_CONFIG_DIR'];
 type HookEvent = 'user-prompt-submit' | 'post-tool-use' | 'stop';
 
 /** Only the public managed-entry resolver reads state; no CLI config or CliContext. */

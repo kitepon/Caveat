@@ -4,6 +4,12 @@ All notable changes are documented here. Format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.21.24] — 2027-01-01
+
+### Fixed
+- Cursor's end-of-session record reminder never appeared, because Cursor transcripts have another shape than Claude's and carry no tool results. Caveat now reads Cursor transcripts itself and keeps failed tool calls from `postToolUseFailure`. The failed-call search also uses Cursor's `tool_output`, error message and command. Headless `cursor-agent -p` runs no `stop` hook and gets no reminder.
+- Accept `GIT_CONFIG_SYSTEM` as the relocated system Git config layer, so sync no longer fails with `CAVEAT_GIT_ENV_UNSAFE` on hosts that set it. `harness-entries` adds it to Codex MCP `env_vars`. Other unreviewed Git environment stays refused.
+
 ### Security
 - Updated the local web server's pinned `hono` 4.13.14 → 4.13.16 and `@hono/node-server` 2.1.5 → 2.1.6, and `semver` 7.8.5 → 7.8.6 (dependency maintenance, ZW015). The Hono/node-server advisories fixed upstream cover `mount()`, `RegExpRouter`, `validator('form')`, `css`, `csrf()`, `upgradeWebSocket` and raw backslash request paths; Caveat's web UI uses only plain routes, so this is a routine update, not an exposed hole. No behavior change.
 
