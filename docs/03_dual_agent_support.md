@@ -217,6 +217,16 @@ flowchart LR
 
 #### Cursor stop state
 
+```mermaid
+stateDiagram-v2
+  [*] --> NoSignal
+  NoSignal --> HasSignal: postToolUseFailure, append snippet
+  NoSignal --> Queued: stop, transcript repeat or web
+  HasSignal --> Queued: stop
+  Queued --> Delivered: next delivery, acknowledged
+  Delivered --> Queued: stop with new signal kind or related trap
+```
+
 | State | postToolUseFailure | stop | beforeSubmitPrompt / postToolUse |
 |---|---|---|---|
 | no signal | append snippet -> has signal | transcript has repeat edit / repeat Shell / web: queue -> queued; else stay | stay |
