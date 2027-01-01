@@ -4,12 +4,19 @@ import { join } from 'node:path';
 import {
   hasAnyStruggleSignal,
   maybeSweepPendingDirs,
-  readSessionSignals,
+  readCursorSessionSignals,
   stopReminderText,
   toolErrorReminderText,
   userPromptSubmitReminderText,
+  type CursorToolFailure,
   type SessionSignals,
 } from '@caveat/core';
+import {
+  CURSOR_STOP_STATE_DIR,
+  readCursorFailures,
+  recordCursorFailure,
+  sweepCursorStopState,
+} from '../cursorStopState.js';
 import { maybeTriggerAutoReindex } from '../autoReindexTrigger.js';
 import { maybeTriggerAutoSync } from '../autoSyncTrigger.js';
 import { maybeTriggerRuntimeErrorReport } from '../runtimeErrorReportTrigger.js';
@@ -39,7 +46,7 @@ const CURSOR_HOST: HookHost = {
   agent: 'cursor',
   stderrTag: 'caveat:cursor-hook',
   errorCode: 'CAVEAT.CURSOR_HOOK_FAILED',
-  stopStateDir: 'cursor-stop-state',
+  stopStateDir: CURSOR_STOP_STATE_DIR,
   stopDedupeKey: 'cursor-stop-reminder',
 };
 
@@ -70,9 +77,41 @@ function isCursorToolError(payload: Record<string, unknown>): boolean {
   return false;
 }
 
-function loadSignalsSafely(path: string): SessionSignals | null {
+function outputText(value: unknown): string {
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (parsed !== null && typeof parsed === 'object') return extractToolResponseText(parsed);
+    } catch { /* plain text */ }
+  }
+  return extractToolResponseText(value);
+}
+
+/** The command or target of a failed call, and whatever text Cursor reported for it. */
+export function cursorToolFailure(payload: Record<string, unknown>): CursorToolFailure {
+  const input = payload.tool_input;
+  const record = input !== null && typeof input === 'object' ? input as Record<string, unknown> : {};
+  const topic = [record.command, record.path ?? record.file_path, record.query ?? record.search_term]
+    .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    .join(' ');
+  const error = [payload.error_message, payload.error, payload.tool_output, payload.tool_response ?? payload.toolResponse]
+    .map(outputText)
+    .filter(Boolean)
+    .join(' ');
+  return { topic, error };
+}
+
+function withStopState(what: string, operation: () => void): void {
   try {
-    return readSessionSignals(path);
+    operation();
+  } catch (err: unknown) {
+    process.stderr.write(`[caveat:cursor-hook] ${what} error: ${errorMessage(err)}\n`);
+  }
+}
+
+function loadSignalsSafely(path: string, failures: CursorToolFailure[]): SessionSignals | null {
+  try {
+    return readCursorSessionSignals(path, failures);
   } catch (err: unknown) {
     process.stderr.write(`[caveat:cursor-hook] transcript read error: ${errorMessage(err)}\n`);
     return null;
@@ -134,12 +173,15 @@ export async function runCursorHook(name: CursorHookName, arg?: string): Promise
 
   if (name === 'post-tool-use') {
     if (isCursorToolError(payload)) {
-      const errText = extractToolResponseText(
-        payload.tool_response ?? payload.toolResponse ?? payload.error ?? payload,
-      );
+      const failure = cursorToolFailure(payload);
+      const ctx = buildContextSafely(CURSOR_HOST);
+      if (ctx) {
+        withStopState('failure record', () => recordCursorFailure(ctx.caveatHome, sessionId, failure));
+        withStopState('stop state sweep', () => sweepCursorStopState(ctx.caveatHome));
+      }
       const hits = searchCaveatsSafely(CURSOR_HOST, {
-        topicText: errText,
-        failureText: errText,
+        topicText: failure.topic,
+        failureText: failure.error || failure.topic,
         surface: 'tool_error',
       });
       if (hits.length > 0) contexts.push(toolErrorReminderText(hits, 'native-cli', usesManagedGuidance()));
@@ -174,11 +216,16 @@ export async function runCursorHook(name: CursorHookName, arg?: string): Promise
     }
     if (payload.stop_hook_active === true) process.exit(0);
     const transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : '';
-    const signals = transcriptPath ? loadSignalsSafely(transcriptPath) : null;
+    let failures: CursorToolFailure[] = [];
+    if (ctx) {
+      withStopState('failure read', () => { failures = readCursorFailures(ctx.caveatHome, sessionId); });
+      withStopState('stop state sweep', () => sweepCursorStopState(ctx.caveatHome));
+    }
+    const signals = loadSignalsSafely(transcriptPath, failures);
     if (!signals || !hasAnyStruggleSignal(signals)) process.exit(0);
-    const related = searchCaveatsSafely(CURSOR_HOST, signals.errorSnippets.map((failureText) => ({
-      topicText: '',
-      failureText,
+    const related = searchCaveatsSafely(CURSOR_HOST, failures.map(({ topic, error }) => ({
+      topicText: topic,
+      failureText: error || topic,
       surface: 'stop' as const,
     })));
     queueStopForSession(CURSOR_HOST, sessionId, signals, related, () => stopReminderText(signals, related, 'native-cli', usesManagedGuidance()));

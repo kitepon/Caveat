@@ -77,7 +77,7 @@ describe('shipped harness-entries CLI', () => {
       expect(Object.keys(output.mcpServers.caveat)).toEqual(['codex', 'grok']);
       const mcp = { command: 'node', args: ['--disable-warning=ExperimentalWarning', fx.paths.launcher, 'mcp-server'] };
       expect(output.mcpServers.caveat).toEqual({
-        codex: { ...mcp, env_vars: ['CAVEAT_HOME', 'GIT_CONFIG_GLOBAL', 'GH_CONFIG_DIR'] }, grok: mcp,
+        codex: { ...mcp, env_vars: ['CAVEAT_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GH_CONFIG_DIR'] }, grok: mcp,
       });
       expect(Object.keys(output.hooks)).toEqual(['codex']);
       expect(result.stdout).not.toContain('private-fixture-not-for-output');

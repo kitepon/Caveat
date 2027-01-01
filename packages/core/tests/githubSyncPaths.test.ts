@@ -79,7 +79,7 @@ for(const mode of ['count','parameters','files','protocol','trace'])it(`rejects 
  else if(mode==='parameters')vi.stubEnv('GIT_CONFIG_PARAMETERS',"'credential.helper=!exit 83' 'protocol.https.allow=never'");
  else if(mode==='trace'){vi.stubEnv('GIT_TRACE',f.forbidden);vi.stubEnv('GIT_TRACE_CURL',f.forbidden);vi.stubEnv('GIT_CURL_VERBOSE','1');vi.stubEnv('GH_DEBUG','api');}
  else if(mode==='protocol'){vi.stubEnv('GIT_ALLOW_PROTOCOL','file');vi.stubEnv('GIT_PROTOCOL_FROM_USER','1');}
- else{const conf=path.join(f.root,'injected.config');fs.writeFileSync(conf,'[credential]\n helper = !exit 83\n[protocol "https"]\n allow = never\n');for(const k of ['GIT_CONFIG','GIT_CONFIG_GLOBAL','GIT_CONFIG_SYSTEM'])vi.stubEnv(k,conf);}
+ else{const conf=path.join(f.root,'injected.config');fs.writeFileSync(conf,'[credential]\n helper = !exit 83\n[protocol "https"]\n allow = never\n');vi.stubEnv('GIT_CONFIG',conf);}
  await runSync(f.ctx,{});
  if(mode==='trace')selected(f);
  else{expect(log.error.mock.calls.flat().join(' ')).toContain('CAVEAT_GIT_ENV_UNSAFE');expect(fs.existsSync(f.marker)).toBe(false);expect(fs.existsSync(f.forbidden)).toBe(false);}

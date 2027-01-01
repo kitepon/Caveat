@@ -207,8 +207,11 @@ flowchart TB
 ```mermaid
 flowchart LR
   F[postToolUseFailure payload] --> A[cursor adapter: post-tool-use]
-  A -->|error snippet| S[(caveatHome/cursor-failures/session.jsonl)]
-  A --> N[tool-error search and delivery, unchanged]
+  A -->|topic and error snippet| S[(caveatHome/cursor-stop-state/session.failures.jsonl)]
+  A --> N[tool-error search on the same extraction, delivery unchanged]
+  A --> W[sweep cursor-stop-state, once a day]
+  T --> W
+  W -->|files older than 7 days removed| S
   T[stop payload: transcript_path] --> P[core: readCursorSessionSignals]
   S --> P
   P -->|SessionSignals| Q[queueStopForSession, unchanged]
@@ -223,25 +226,36 @@ stateDiagram-v2
   NoSignal --> HasSignal: postToolUseFailure, append snippet
   NoSignal --> Queued: stop, transcript repeat or web
   HasSignal --> Queued: stop
-  Queued --> Delivered: next delivery, acknowledged
+  HasSignal --> NoSignal: 7 days without a write, swept
+  Queued --> Delivered: beforeSubmitPrompt, postToolUse or postToolUseFailure, acknowledged
+  Delivered --> Delivered: postToolUseFailure
   Delivered --> Queued: stop with new signal kind or related trap
+  Delivered --> NoSignal: 7 days without a write, swept
+  NoSignal --> [*]: session ends
 ```
 
 | State | postToolUseFailure | stop | beforeSubmitPrompt / postToolUse |
 |---|---|---|---|
 | no signal | append snippet -> has signal | transcript has repeat edit / repeat Shell / web: queue -> queued; else stay | stay |
-| has signal | append (first 5 kept) | queue -> queued | stay |
-| queued (pending) | append | same signal kinds: nothing; new kind or related trap: queue | deliver, acknowledge -> delivered |
+| has signal | append (latest 10 distinct are read) | queue -> queued | stay |
+| queued (pending) | append, deliver, acknowledge -> delivered | same signal kinds: nothing; new kind or related trap: queue | deliver, acknowledge -> delivered |
 | delivered | append | same signal kinds: nothing; new kind or related trap: queue | stay |
 
 Contract:
 
-- `readCursorSessionSignals(transcriptPath, failureSnippets) -> SessionSignals | null` (`@caveat/core`).
-  Counts `Write` / `StrReplace` per `path` (more than once), repeated `Shell` `command`, `WebSearch`,
-  `WebFetch`, and `failureSnippets` as tool failures. Other tool names and unreadable lines are ignored.
-  A missing or unreadable transcript still returns the failures.
-- The failure file is owned by the Cursor adapter, lives with `cursor-stop-state`, holds at most five
-  truncated snippets and is never synced. A write failure goes to stderr and the hook continues.
+- `readCursorSessionSignals(transcriptPath, failures) -> SessionSignals | null` (`@caveat/core`).
+  Counts `Write` / `StrReplace` / `Edit` / `MultiEdit` / `NotebookEdit` per `path` or `file_path`
+  (more than once), repeated `Shell` `command`, `WebSearch` (`query` or `search_term`), `WebFetch`,
+  and each entry of `failures` as a tool failure. Other tool names and unreadable lines are ignored.
+  A missing or unreadable transcript still returns the failures; it returns null only when there are none.
+- A failure is `{topic, error}`: `topic` is `tool_input` `command` / `path` / `query`, `error` is the text of
+  `error_message`, `error`, `tool_output` (JSON `output` unwrapped) and `tool_response`. It is recorded
+  even when both are empty. The `post-tool-use` search and the `stop` related-trap search use both parts.
+- The failure file is owned by the Cursor adapter: `cursor-stop-state/<sanitized session id>.failures.jsonl`,
+  directory mode 0700, file mode 0600, one appended line per failure, never synced. `stop` compacts a file
+  over 64 KiB to the latest 10 lines. A write failure goes to stderr and the hook continues.
+- Self-exit: `postToolUseFailure` and `stop` remove files in `cursor-stop-state` that were not written for
+  7 days, at most once a day. Headless runs never reach `stop`, so this is what ends their files.
 - `stop_hook_active`, dedupe key, pending store and delivery are the existing ones.
 - Headless `cursor-agent -p` does not run `stop` or `beforeSubmitPrompt`, so it gets neither.
   The desktop app is not verified.

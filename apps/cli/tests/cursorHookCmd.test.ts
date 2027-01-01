@@ -4,8 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { drainPendingReminders, runtimeErrorsConfigPath, runtimeErrorsStatePath } from '@caveat/core';
-import { cursorContextOutput } from '../src/commands/cursorHookCmd.js';
+import { drainPendingReminders, readCursorSessionSignals, runtimeErrorsConfigPath, runtimeErrorsStatePath } from '@caveat/core';
+import { cursorContextOutput, cursorToolFailure } from '../src/commands/cursorHookCmd.js';
+import { readCursorFailures, recordCursorFailure, sweepCursorStopState } from '../src/cursorStopState.js';
 
 const CURSOR_HOOK_CHILD_TIMEOUT_MS = 20_000;
 
@@ -29,10 +30,12 @@ describe('cursorContextOutput', () => {
         transcript,
         [
           JSON.stringify({
-            timestamp: '2026-05-05T14:36:29.058Z',
-            type: 'assistant',
+            role: 'assistant',
             message: {
-              content: [{ type: 'tool_result', is_error: true, content: 'failed' }],
+              content: [
+                { type: 'tool_use', name: 'Shell', input: { command: 'make' } },
+                { type: 'tool_use', name: 'Shell', input: { command: 'make' } },
+              ],
             },
           }),
           '',
@@ -76,6 +79,30 @@ describe('cursorContextOutput', () => {
       expect(reminders[0]).toContain('own knowledge repo');
       expect(reminders[0]).toContain('caveat index');
       expect(reminders[0]).not.toContain('mcp__caveat__');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a failure from its hook until stop, and sweeps the file of a session that never stops', () => {
+    const root = mkdtempSync(join(tmpdir(), 'caveat-cursor-failure-'));
+    const caveatHome = join(root, 'caveat-home');
+    try {
+      const failure = cursorToolFailure({
+        tool_input: { command: 'npm ci' },
+        error_message: 'exit code 1',
+        tool_output: '{"output":"EBADENGINE","exitCode":1}',
+      });
+      expect(failure).toEqual({ topic: 'npm ci', error: 'exit code 1 EBADENGINE' });
+      recordCursorFailure(caveatHome, '../escape', { topic: '', error: '' });
+      recordCursorFailure(caveatHome, '../escape', failure);
+      const failures = readCursorFailures(caveatHome, '../escape');
+      expect(failures).toEqual([{ topic: '', error: '' }, failure]);
+      expect(existsSync(join(caveatHome, 'cursor-stop-state', 'escape.failures.jsonl'))).toBe(true);
+      expect(readCursorSessionSignals('', failures)).toMatchObject({ toolFailureCount: 2, errorSnippets: [failure.error] });
+      expect(readCursorSessionSignals('', [])).toBeNull();
+      sweepCursorStopState(caveatHome, Date.now() + 8 * 24 * 60 * 60 * 1000);
+      expect(readCursorFailures(caveatHome, '../escape')).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
