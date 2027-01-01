@@ -903,6 +903,42 @@ simple-git4.0.2/argv-parser2.0.1へ固定し、検出したunsafe categoryの自
 
 4系のallowEnvironmentは、製品が検証・構成した子envを渡す仕組みでありunsafe flagを許す機能ではない。author/committer metadataと既TLS入力、製品固定の非対話/HTTP低速上限だけを既定入力として扱う。named時のGIT_ALLOW_PROTOCOL=httpsは製品生成値のみ。利用者のcore.askPassがある場合は値を読まず名前でCAVEAT_GITHUB_CONFIG_UNSUPPORTEDとし、空resetのためにallowUnsafeAskPassを追加しない。inline include/includeIf/trailer/略記とその他upstream guardは無効にしない。
 
+### Relocated system config layer (design)
+
+`GIT_CONFIG_SYSTEM` names where the system config layer lives, as `GIT_CONFIG_GLOBAL` does for the global layer. Hosts such as BellTeam seats set it to a shared gitconfig. Sync accepts it with the same trust as `/etc/gitconfig`; every other `GIT_CONFIG_*` stays refused.
+
+#### System layer function diagram
+
+```mermaid
+flowchart TB
+  S[sync and autosync] --> V[nonInteractiveGitEnvironment: validate]
+  V --> G[createGit: one simple-git child]
+  V --> H[named helper: githubGitEnvironment]
+```
+
+#### System layer data flow
+
+```mermaid
+flowchart LR
+  E[process env] -->|GIT_CONFIG_SYSTEM, GIT_CONFIG_GLOBAL| V[validate: both are config layers]
+  E -->|other GIT_CONFIG_*, unknown GIT_*| X[CAVEAT_GIT_ENV_UNSAFE, no values]
+  V -->|no githubUser| G[git child reads both layers]
+  V -->|githubUser set| N[inherited config discarded, as today] --> G
+```
+
+#### System layer state
+
+No state is stored; each child is decided from its environment.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Validating
+  Validating --> Running: only reviewed layers
+  Validating --> Refused: any other Git override
+  Running --> [*]
+  Refused --> [*]
+```
+
 ## 保存と回収の機能・データフロー
 
 以下はhook workerの保存所有を表す構造化図である。実装は`apps/cli/src/commands/hookCmd.ts`の`spawnWorker`、`workerRoot`、`sweepStaleWorkerDirs`、`isStaleWorkerJobDir`が所有する。
